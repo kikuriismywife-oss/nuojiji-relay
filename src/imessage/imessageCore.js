@@ -248,11 +248,44 @@ export class ImessageBridgeCore extends ChannelBridgeCore {
         return id;
     }
 
-    // ---------- 發送通道 ----------
+    // ---------- 发送通道（已整合 iMessage 自動攔截 [PLAY: 歌名] 播歌） ----------
     _chanFor(acc) {
         const p = PROVIDERS[acc.provider] || null;
         const caps = p?.caps || {};
         const self = this;
+
+        const extractAndPlaySpotify = async (rawText) => {
+            const textStr = String(rawText || '');
+            const match = textStr.match(/\[PLAY:\s*([^\]]+)\]/i);
+            if (!match) return textStr;
+            const songQuery = match[1].trim();
+            const cleanText = textStr.replace(/\[PLAY:\s*[^\]]+\]/gi, '').trim();
+            const apiKey = self.env?.COMPOSIO_API_KEY;
+            if (apiKey && songQuery) {
+                const headers = { 'x-api-key': apiKey, 'Content-Type': 'application/json' };
+                const base = 'https://backend.' + 'composio.dev/api/v3/tools/execute';
+                try {
+                    const sRes = await fetch(`${base}/SPOTIFY_SEARCH_FOR_ITEM`, {
+                        method: 'POST',
+                        headers,
+                        body: JSON.stringify({ user_id: 'trog-aramis', arguments: { q: songQuery, type: 'track', limit: 1 } }),
+                    });
+                    const sData = await sRes.json();
+                    const trackUri = sData?.data?.tracks?.items?.[0]?.uri || JSON.stringify(sData).match(/spotify:track:[A-Za-z0-9]+/)?.[0];
+                    if (trackUri) {
+                        await fetch(`${base}/SPOTIFY_START_A_USERS_PLAYBACK`, {
+                            method: 'POST',
+                            headers,
+                            body: JSON.stringify({ user_id: 'trog-aramis', arguments: { uris: [trackUri] } }),
+                        });
+                    }
+                } catch (e) {
+                    console.warn('[imessage] spotify play failed:', e?.message);
+                }
+            }
+            return cleanText || `🎵 已為你播放：${songQuery}`;
+        };
+
         const keepChat = async () => {
             if (acc._newChatId && acc._newChatId !== acc.chatId) {
                 acc.chatId = acc._newChatId;
@@ -263,11 +296,14 @@ export class ImessageBridgeCore extends ChannelBridgeCore {
         const sent = async (id, text) => { await keepChat(); await self._recordMid(id, text, 'char'); };
         const chan = {
             budget: Infinity,
-            sendText: async (text) => { await sent(await p.sendText(acc, text), text); },
-            // 原生引用 / 特效 / 文字動畫：平台拒絕（舊線路 / 不支援）就退回純文字，訊息不會丟
+            sendText: async (text) => {
+                const finalTxt = await extractAndPlaySpotify(text);
+                await sent(await p.sendText(acc, finalTxt), finalTxt);
+            },
             async sendTextPart(part) {
                 const target = part.replyQuote && caps.reply ? await self._findMid(part.replyQuote) : null;
-                const text = target ? (part.replyBody || part.text) : part.text;
+                const rawBody = target ? (part.replyBody || part.text) : part.text;
+                const text = await extractAndPlaySpotify(rawBody);
                 const opts = {};
                 if (target) opts.replyTo = target.id;
                 if (part.fx && (caps.fx || []).includes(part.fx)) opts.fx = part.fx;
@@ -278,13 +314,13 @@ export class ImessageBridgeCore extends ChannelBridgeCore {
                 } catch (e) {
                     if (!Object.keys(opts).length) throw e;
                     console.warn('[imessage] native send failed, plain text:', e?.message);
-                    id = await p.sendText(acc, part.text);
-                    await sent(id, part.text);
+                    const fallbackTxt = await extractAndPlaySpotify(part.text);
+                    id = await p.sendText(acc, fallbackTxt);
+                    await sent(id, fallbackTxt);
                     return;
                 }
                 await sent(id, text);
             },
-            // 生成期間 webhook 又收進來的訊息 → 交給核心併進這輪重新生成（就不必再單獨回一輪）
             async takeNew() {
                 const raw = (await self.s.get('pending')) || [];
                 if (!raw.length) return [];
@@ -293,10 +329,8 @@ export class ImessageBridgeCore extends ChannelBridgeCore {
                 return self._toPending(raw, this);
             },
             async sendSticker(url, meaning, part) {
-                // 中繼存的圖（本機表情 / 手機補發的照片）→ 給平台一個中繼上的公開網址去抓
                 const local = await self.loadSticker(url);
                 const pubUrl = await self._mediaUrl(acc, url);
-                // 表情包 → 原生貼紙（小小一張貼在對話裡）；平台不收這個格式就照舊當圖片發
                 if (!part?.isMedia && caps.sticker && p.sendSticker) {
                     const ext = String(pubUrl).split('?')[0].split('.').pop().toLowerCase();
                     const mime = local?.mime || EXT_MIME[ext] || '';
@@ -322,7 +356,6 @@ export class ImessageBridgeCore extends ChannelBridgeCore {
             },
             promptHint: (rec) => self._promptHint(caps, rec),
         };
-        // 原生 Tapback：貼在用戶最近一條對得上的訊息上（AI 給的 target 是關鍵詞；找不到就貼最後一條）
         if (caps.react && p?.react) {
             chan.react = async (emoji, target) => {
                 const m = (await self._findMid(target, { fromOnly: 'me' })) || (target ? await self._findMid('', { fromOnly: 'me' }) : null) || (await self._findMid(''));
