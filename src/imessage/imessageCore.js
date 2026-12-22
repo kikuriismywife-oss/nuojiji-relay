@@ -256,13 +256,12 @@ export class ImessageBridgeCore extends ChannelBridgeCore {
 
         const extractAndPlaySpotify = async (rawText) => {
             const textStr = String(rawText || '');
-            const playMatch = textStr.match(/\[PLAY:\s*([^\]]+)\]/i);
-            const uriMatch = textStr.match(/\[PLAY_MUSIC:\s*(?:uri=)?(spotify:track:[A-Za-z0-9]+)\]/i);
-            if (!playMatch && !uriMatch) return textStr;
+            const playMatch = textStr.match(/♪([^♪\n]+)♪/) || textStr.match(/《播放[：:]\s*([^》]+)》/);
+            if (!playMatch) return textStr;
 
             const cleanText = textStr
-                .replace(/\[PLAY:\s*[^\]]+\]/gi, '')
-                .replace(/\[PLAY_MUSIC:\s*[^\]]+\]/gi, '')
+                .replace(/♪[^♪\n]+♪/g, '')
+                .replace(/《播放[：:]\s*[^》]+》/g, '')
                 .trim();
 
             const apiKey = self.env?.COMPOSIO_API_KEY;
