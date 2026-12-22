@@ -248,7 +248,7 @@ export class ImessageBridgeCore extends ChannelBridgeCore {
         return id;
     }
 
-    // ---------- 发送通道（已整合 iMessage 自動攔截 [PLAY: 歌名] 播歌） ----------
+    // ---------- 发送通道（已整合 iMessage 自動攔截播歌與診斷回報） ----------
     _chanFor(acc) {
         const p = PROVIDERS[acc.provider] || null;
         const caps = p?.caps || {};
@@ -256,34 +256,52 @@ export class ImessageBridgeCore extends ChannelBridgeCore {
 
         const extractAndPlaySpotify = async (rawText) => {
             const textStr = String(rawText || '');
-            const match = textStr.match(/\[PLAY:\s*([^\]]+)\]/i);
-            if (!match) return textStr;
-            const songQuery = match[1].trim();
-            const cleanText = textStr.replace(/\[PLAY:\s*[^\]]+\]/gi, '').trim();
+            const playMatch = textStr.match(/\[PLAY:\s*([^\]]+)\]/i);
+            const uriMatch = textStr.match(/\[PLAY_MUSIC:\s*(?:uri=)?(spotify:track:[A-Za-z0-9]+)\]/i);
+            if (!playMatch && !uriMatch) return textStr;
+
+            const cleanText = textStr
+                .replace(/\[PLAY:\s*[^\]]+\]/gi, '')
+                .replace(/\[PLAY_MUSIC:\s*[^\]]+\]/gi, '')
+                .trim();
+
             const apiKey = self.env?.COMPOSIO_API_KEY;
-            if (apiKey && songQuery) {
-                const headers = { 'x-api-key': apiKey, 'Content-Type': 'application/json' };
-                const base = 'https://backend.' + 'composio.dev/api/v3/tools/execute';
-                try {
+            if (!apiKey) {
+                return `${cleanText || '🎵'}\n(除錯：Cloudflare 找不到 COMPOSIO_API_KEY 環境變數)`;
+            }
+
+            const headers = { 'x-api-key': apiKey, 'Content-Type': 'application/json' };
+            const base = 'https://backend.' + 'composio.dev/api/v3/tools/execute';
+            try {
+                let trackUri = uriMatch ? uriMatch[1].trim() : '';
+                if (!trackUri && playMatch) {
+                    const songQuery = playMatch[1].trim();
                     const sRes = await fetch(`${base}/SPOTIFY_SEARCH_FOR_ITEM`, {
                         method: 'POST',
                         headers,
                         body: JSON.stringify({ user_id: 'trog-aramis', arguments: { q: songQuery, type: 'track', limit: 1 } }),
                     });
                     const sData = await sRes.json();
-                    const trackUri = sData?.data?.tracks?.items?.[0]?.uri || JSON.stringify(sData).match(/spotify:track:[A-Za-z0-9]+/)?.[0];
-                    if (trackUri) {
-                        await fetch(`${base}/SPOTIFY_START_A_USERS_PLAYBACK`, {
-                            method: 'POST',
-                            headers,
-                            body: JSON.stringify({ user_id: 'trog-aramis', arguments: { uris: [trackUri] } }),
-                        });
+                    trackUri = sData?.data?.tracks?.items?.[0]?.uri || JSON.stringify(sData).match(/spotify:track:[A-Za-z0-9]+/)?.[0];
+                    if (!trackUri) {
+                        return `${cleanText || '🎵'}\n(除錯：搜尋不到歌曲 - ${JSON.stringify(sData).slice(0, 80)})`;
                     }
-                } catch (e) {
-                    console.warn('[imessage] spotify play failed:', e?.message);
                 }
+                if (trackUri) {
+                    const pRes = await fetch(`${base}/SPOTIFY_START_A_USERS_PLAYBACK`, {
+                        method: 'POST',
+                        headers,
+                        body: JSON.stringify({ user_id: 'trog-aramis', arguments: { uris: [trackUri] } }),
+                    });
+                    const pData = await pRes.json().catch(() => ({}));
+                    if (!pRes.ok || pData?.successful === false || pData?.error) {
+                        return `${cleanText || '🎵'}\n(除錯：播放失敗 ${pRes.status} - ${JSON.stringify(pData).slice(0, 100)})`;
+                    }
+                }
+            } catch (e) {
+                return `${cleanText || '🎵'}\n(除錯：程式異常 - ${e?.message})`;
             }
-            return cleanText || `🎵 已為你播放：${songQuery}`;
+            return cleanText || '🎵 已為你播放音樂';
         };
 
         const keepChat = async () => {
