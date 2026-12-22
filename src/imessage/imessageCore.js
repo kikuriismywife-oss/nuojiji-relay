@@ -272,30 +272,26 @@ export class ImessageBridgeCore extends ChannelBridgeCore {
             const headers = { 'x-api-key': apiKey, 'Content-Type': 'application/json' };
             const base = 'https://backend.' + 'composio.dev/api/v3/tools/execute';
             try {
-                let trackUri = uriMatch ? uriMatch[1].trim() : '';
-                if (!trackUri && playMatch) {
-                    const songQuery = playMatch[1].trim();
-                    const sRes = await fetch(`${base}/SPOTIFY_SEARCH_FOR_ITEM`, {
-                        method: 'POST',
-                        headers,
-                        body: JSON.stringify({ user_id: 'trog-aramis', arguments: { q: songQuery, type: 'track', limit: 1 } }),
-                    });
-                    const sData = await sRes.json();
-                    trackUri = sData?.data?.tracks?.items?.[0]?.uri || JSON.stringify(sData).match(/spotify:track:[A-Za-z0-9]+/)?.[0];
-                    if (!trackUri) {
-                        return `${cleanText || '🎵'}\n(除錯：搜尋不到歌曲 - ${JSON.stringify(sData).slice(0, 80)})`;
-                    }
+                const songQuery = playMatch[1].trim();
+                const sRes = await fetch(`${base}/SPOTIFY_SEARCH_FOR_ITEM`, {
+                    method: 'POST',
+                    headers,
+                    body: JSON.stringify({ user_id: 'trog-aramis', arguments: { q: songQuery, type: 'track', limit: 1 } }),
+                });
+                const sData = await sRes.json();
+                const trackUri = sData?.data?.tracks?.items?.[0]?.uri || JSON.stringify(sData).match(/spotify:track:[A-Za-z0-9]+/)?.[0];
+                if (!trackUri) {
+                    return `${cleanText || '🎵'}\n(除錯：搜尋不到歌曲 - ${JSON.stringify(sData).slice(0, 80)})`;
                 }
-                if (trackUri) {
-                    const pRes = await fetch(`${base}/SPOTIFY_START_A_USERS_PLAYBACK`, {
-                        method: 'POST',
-                        headers,
-                        body: JSON.stringify({ user_id: 'trog-aramis', arguments: { uris: [trackUri] } }),
-                    });
-                    const pData = await pRes.json().catch(() => ({}));
-                    if (!pRes.ok || pData?.successful === false || pData?.error) {
-                        return `${cleanText || '🎵'}\n(除錯：播放失敗 ${pRes.status} - ${JSON.stringify(pData).slice(0, 100)})`;
-                    }
+
+                const pRes = await fetch(`${base}/SPOTIFY_START_A_USERS_PLAYBACK`, {
+                    method: 'POST',
+                    headers,
+                    body: JSON.stringify({ user_id: 'trog-aramis', arguments: { uris: [trackUri] } }),
+                });
+                const pData = await pRes.json().catch(() => ({}));
+                if (!pRes.ok || pData?.successful === false || pData?.error) {
+                    return `${cleanText || '🎵'}\n(除錯：播放失敗 ${pRes.status} - ${JSON.stringify(pData).slice(0, 100)})`;
                 }
             } catch (e) {
                 return `${cleanText || '🎵'}\n(除錯：程式異常 - ${e?.message})`;
